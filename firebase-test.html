@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="bn">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>JMP Firebase Connection Test</title>
+  <style>
+    body{font-family:system-ui,'Noto Sans Bengali',sans-serif;background:#f3f6fb;color:#1c2942;margin:0;padding:24px}
+    main{max-width:720px;margin:30px auto;background:#fff;padding:24px;border-radius:18px;box-shadow:0 8px 30px #19305a12}
+    h1{color:#192d59} .muted{color:#64738a} .item{padding:12px;border:1px solid #e5eaf2;border-radius:10px;margin:10px 0}
+    .ok{color:#087d50;font-weight:700}.bad{color:#b42318;font-weight:700} code{overflow-wrap:anywhere}
+  </style>
+</head>
+<body><main>
+  <h1>JMP Firebase Connection Test</h1>
+  <p class="muted">এই পেজটি Firebase project configuration লোড হচ্ছে কি না পরীক্ষা করে। এটি এখনো Production Login বা Database write পরীক্ষা করে না।</p>
+  <div id="status" class="item">Firebase পরীক্ষা চলছে...</div>
+  <div class="item"><b>পরবর্তী কাজ</b><ol>
+    <li><code>firebase-config.js</code>-এ নিজের Firebase Web App config বসান।</li>
+    <li>Firebase Console-এ Authentication থেকে Email/Password provider enable করুন।</li>
+    <li>Firestore Database তৈরি করুন।</li>
+    <li>Hosting deploy করার আগে Firestore Rules পরীক্ষা করুন।</li>
+  </ol></div>
+  <p><a href="./index.html">JMP Prototype খুলুন</a></p>
+</main>
+<script type="module">
+  import { firebaseConfig } from './firebase-config.js';
+  import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js';
+  import { getAuth } from 'https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js';
+  import { getFirestore } from 'https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js';
+  const box = document.getElementById('status');
+  try {
+    const missing = Object.entries(firebaseConfig).filter(([k,v]) => !v || String(v).startsWith('PASTE_'));
+    if (missing.length) throw new Error('firebase-config.js-এ Firebase Console-এর আসল Web App config বসানো হয়নি।');
+    const app = initializeApp(firebaseConfig);
+    getAuth(app);
+    getFirestore(app);
+    box.innerHTML = '<span class="ok">Firebase SDK সফলভাবে initialize হয়েছে।</span><br>Project ID: <code>' + firebaseConfig.projectId + '</code><br><span class="muted">এটি কেবল client configuration test। Authentication ও Firestore rules আলাদাভাবে configure করতে হবে।</span>';
+  } catch (e) {
+    box.innerHTML = '<span class="bad">Connection setup অসম্পূর্ণ:</span><br>' + String(e.message || e);
+  }
+</script></body></html>
