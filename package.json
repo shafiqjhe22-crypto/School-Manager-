@@ -1,0 +1,14 @@
+{
+  "name": "jmp-school-management-firebase-starter",
+  "private": true,
+  "version": "0.1.0",
+  "description": "JMP School Management Firebase connection starter",
+  "scripts": {
+    "deploy:hosting": "firebase deploy --only hosting",
+    "deploy:rules": "firebase deploy --only firestore:rules",
+    "deploy": "firebase deploy"
+  },
+  "devDependencies": {
+    "firebase-tools": "^14.0.0"
+  }
+}
