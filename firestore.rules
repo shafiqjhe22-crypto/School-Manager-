@@ -1,245 +1,90 @@
-
 rules_version = '2';
-
 service cloud.firestore {
   match /databases/{database}/documents {
-
-    // LOGIN CHECK
-    function signedIn() {
-      return request.auth != null;
+    function signedIn() { return request.auth != null; }
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
     }
+    function activeUser() { return signedIn() && userDoc().active == true; }
+    function roleIs(r) { return activeUser() && userDoc().role == r; }
+    function isAdmin() { return roleIs('super_admin') || roleIs('admin'); }
+    function isHeadmaster() { return roleIs('headmaster'); }
+    function isTeacher() { return roleIs('teacher'); }
+    function isAccountant() { return roleIs('accountant'); }
+    function isStudent() { return roleIs('student'); }
+    function isGuardian() { return roleIs('guardian'); }
 
-    // ADMIN CHECK
-    function isAdmin() {
-      return signedIn()
-        && request.auth.token.role == 'admin';
+    match /schools/{id} {
+      allow read: if activeUser();
+      allow write: if isAdmin();
     }
-
-    // BRANCH CHECK
-    function inBranch(branchId) {
-      return signedIn()
-        && request.auth.token.branchId == branchId;
-    }
-
-    // ROLE CHECKS
-    function isHeadmaster() {
-      return signedIn()
-        && request.auth.token.role == 'headmaster';
-    }
-
-    function isSuperintendent() {
-      return signedIn()
-        && request.auth.token.role == 'superintendent';
-    }
-
-    function isTeacher() {
-      return signedIn()
-        && request.auth.token.role == 'teacher';
-    }
-
-    function isStudent() {
-      return signedIn()
-        && request.auth.token.role == 'student';
-    }
-
-    function isGuardian() {
-      return signedIn()
-        && request.auth.token.role == 'guardian';
-    }
-
-    function canManageBranch(branchId) {
-      return isAdmin()
-        || (
-          inBranch(branchId)
-          && (isHeadmaster() || isSuperintendent())
-        );
-    }
-
-    function guardianHasStudent(studentId) {
-      return signedIn()
-        && exists(
-          /databases/$(database)/documents/guardianStudents/$(request.auth.uid)/students/$(studentId)
-        );
-    }
-
-    function studentIsSelf(studentId) {
-      return signedIn()
-        && request.auth.token.studentId == studentId;
-    }
-
-    // USER PROFILES
-    // Role ও Branch পরিবর্তন কেবল trusted backend করবে।
     match /users/{uid} {
-      allow get: if isAdmin()
-        || (signedIn() && request.auth.uid == uid);
-
-      allow list: if isAdmin();
-
+      allow read: if isAdmin() || (signedIn() && request.auth.uid == uid);
+      // Role assignment and activation must be performed by trusted Admin SDK only.
       allow create, update, delete: if false;
     }
-
-    // BRANCHES
-    match /branches/{branchId} {
-      allow read: if isAdmin() || inBranch(branchId);
-      allow create, update, delete: if isAdmin();
-
-      // STUDENTS
-      match /students/{studentId} {
-        allow read: if isAdmin()
-          || (
-            inBranch(branchId)
-            && (
-              isHeadmaster()
-              || isSuperintendent()
-              || isTeacher()
-            )
-          )
-          || (
-            inBranch(branchId)
-            && isStudent()
-            && studentIsSelf(studentId)
-          )
-          || (
-            inBranch(branchId)
-            && isGuardian()
-            && guardianHasStudent(studentId)
-          );
-
-        allow create, update: if canManageBranch(branchId);
-        allow delete: if isAdmin();
-      }
-
-      // TEACHERS
-      match /teachers/{teacherId} {
-        allow read: if isAdmin()
-          || (
-            inBranch(branchId)
-            && (
-              isHeadmaster()
-              || isSuperintendent()
-              || isTeacher()
-            )
-          );
-
-        allow create, update: if canManageBranch(branchId);
-        allow delete: if isAdmin();
-      }
-
-      // ATTENDANCE
-      match /attendance/{recordId} {
-        allow read: if isAdmin()
-          || (
-            inBranch(branchId)
-            && (
-              isHeadmaster()
-              || isSuperintendent()
-              || isTeacher()
-            )
-          )
-          || (
-            inBranch(branchId)
-            && resource.data.studentId is string
-            && (
-              (isStudent()
-                && studentIsSelf(resource.data.studentId))
-              ||
-              (isGuardian()
-                && guardianHasStudent(resource.data.studentId))
-            )
-          );
-
-        allow create, update: if canManageBranch(branchId)
-          || (inBranch(branchId) && isTeacher());
-
-        allow delete: if canManageBranch(branchId);
-      }
-
-      // RESULTS
-      match /results/{resultId} {
-        allow read: if isAdmin()
-          || (
-            inBranch(branchId)
-            && (
-              isHeadmaster()
-              || isSuperintendent()
-              || isTeacher()
-            )
-          )
-          || (
-            inBranch(branchId)
-            && resource.data.studentId is string
-            && (
-              (isStudent()
-                && studentIsSelf(resource.data.studentId))
-              ||
-              (isGuardian()
-                && guardianHasStudent(resource.data.studentId))
-            )
-          );
-
-        allow create, update: if canManageBranch(branchId)
-          || (inBranch(branchId) && isTeacher());
-
-        allow delete: if canManageBranch(branchId);
-      }
-
-      // CLASS ROUTINES
-      match /routines/{routineId} {
-        allow read: if isAdmin() || inBranch(branchId);
-
-        allow create, update, delete: if canManageBranch(branchId);
-      }
-
-      // FEES
-      match /fees/{feeId} {
-        allow read: if isAdmin()
-          || (
-            inBranch(branchId)
-            && (isHeadmaster() || isSuperintendent())
-          )
-          || (
-            inBranch(branchId)
-            && resource.data.studentId is string
-            && (
-              (isStudent()
-                && studentIsSelf(resource.data.studentId))
-              ||
-              (isGuardian()
-                && guardianHasStudent(resource.data.studentId))
-            )
-          );
-
-        allow create, update, delete: if canManageBranch(branchId);
-      }
-
-      // NOTICES
-      match /notices/{noticeId} {
-        allow read: if isAdmin() || inBranch(branchId);
-
-        allow create, update, delete: if canManageBranch(branchId);
-      }
+    match /students/{id} {
+      allow read: if isAdmin() || isHeadmaster() || isTeacher() || isAccountant()
+        || (isStudent() && userDoc().linkedStudentId == id)
+        || (isGuardian() && id in userDoc().linkedStudentIds);
+      allow create, update, delete: if isAdmin() || isHeadmaster();
     }
-
-    // GUARDIAN - MULTIPLE CHILDREN
-    // Link records are managed only by trusted backend.
-    match /guardianStudents/{guardianUid}/students/{studentId} {
-      allow get, list: if isAdmin()
-        || (
-          signedIn()
-          && request.auth.uid == guardianUid
-        );
-
-      allow create, update, delete: if false;
+    match /enrollments/{id} {
+      allow read: if isAdmin() || isHeadmaster() || isTeacher() || isAccountant()
+        || (isStudent() && userDoc().linkedStudentId == resource.data.studentId)
+        || (isGuardian() && resource.data.studentId in userDoc().linkedStudentIds);
+      allow write: if isAdmin() || isHeadmaster();
     }
-
-    // ADMIN AUDIT LOG
-    // Backend only writes audit records.
-    match /adminAuditLogs/{logId} {
-      allow read: if isAdmin();
-      allow create, update, delete: if false;
+    match /attendanceSessions/{id} {
+      allow read: if activeUser();
+      allow create, update: if isAdmin() || isHeadmaster() || isTeacher();
+      allow delete: if isAdmin();
     }
-
-    // DENY EVERYTHING ELSE
+    match /attendanceRecords/{id} {
+      allow read: if activeUser();
+      allow create, update: if isAdmin() || isHeadmaster() || isTeacher();
+      allow delete: if isAdmin();
+    }
+    match /exams/{id} {
+      allow read: if activeUser();
+      allow write: if isAdmin() || isHeadmaster();
+    }
+    match /marks/{id} {
+      allow read: if activeUser();
+      allow create, update: if isAdmin() || isHeadmaster() || isTeacher();
+      allow delete: if isAdmin();
+    }
+    match /routines/{id} {
+      allow read: if activeUser();
+      allow write: if isAdmin() || isHeadmaster();
+    }
+    match /feeStructures/{id} {
+      allow read: if activeUser();
+      allow write: if isAdmin() || isAccountant();
+    }
+    match /invoices/{id} {
+      allow read: if isAdmin() || isHeadmaster() || isAccountant()
+        || (isStudent() && userDoc().linkedStudentId == resource.data.studentId)
+        || (isGuardian() && resource.data.studentId in userDoc().linkedStudentIds);
+      allow write: if isAdmin() || isAccountant();
+    }
+    match /payments/{id} {
+      allow read: if isAdmin() || isAccountant() || isHeadmaster();
+      allow create: if isAdmin() || isAccountant();
+      allow update, delete: if isAdmin();
+    }
+    match /notices/{id} {
+      allow read: if activeUser();
+      allow write: if isAdmin() || isHeadmaster();
+    }
+    match /homework/{id} {
+      allow read: if activeUser();
+      allow write: if isAdmin() || isHeadmaster() || isTeacher();
+    }
+    match /auditLogs/{id} {
+      allow read: if isAdmin() || isHeadmaster();
+      allow write: if false; // append through trusted server/Admin SDK
+    }
     match /{document=**} {
       allow read, write: if false;
     }
