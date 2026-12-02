@@ -1,8 +1,281 @@
+
 rules_version = '2';
+
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Safe starting point: deny all client access until role/ownership rules
-    // have been implemented and tested for the JMP data model.
+
+    // ---------- পরিচয় ও Role যাচাই ----------
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function userRole() {
+      return signedIn() ? request.auth.token.role : '';
+    }
+
+    function isAdmin() {
+      return signedIn() && userRole() == 'admin';
+    }
+
+    function hasRole(roles) {
+      return signedIn() && userRole() in roles;
+    }
+
+    function isBranchUser(branchId) {
+      return signedIn()
+        && request.auth.token.branchId == branchId;
+    }
+
+    function canManageBranch(branchId) {
+      return isAdmin()
+        || (
+          isBranchUser(branchId)
+          && hasRole(['headmaster', 'superintendent'])
+        );
+    }
+
+    function guardianLinked(studentId) {
+      return signedIn()
+        && exists(
+          /databases/$(database)/documents/
+          guardianStudents/$(request.auth.uid)/students/$(studentId)
+        );
+    }
+
+    function isStudentSelf(studentId) {
+      return signedIn()
+        && exists(
+          /databases/$(database)/documents/
+          branches/$(request.auth.token.branchId)/students/$(studentId)
+        )
+        && get(
+          /databases/$(database)/documents/
+          branches/$(request.auth.token.branchId)/students/$(studentId)
+        ).data.userId == request.auth.uid;
+    }
+
+    function canReadStudent(branchId, studentId) {
+      return isAdmin()
+        || (
+          isBranchUser(branchId)
+          && hasRole([
+            'headmaster',
+            'superintendent',
+            'teacher'
+          ])
+        )
+        || (
+          isBranchUser(branchId)
+          && userRole() == 'student'
+          && isStudentSelf(studentId)
+        )
+        || (
+          isBranchUser(branchId)
+          && userRole() == 'guardian'
+          && guardianLinked(studentId)
+        );
+    }
+
+    // ---------- User Accounts ----------
+
+    match /users/{uid} {
+      allow get: if isAdmin()
+        || (signedIn() && request.auth.uid == uid);
+
+      allow list: if isAdmin();
+
+      // Role ও Branch পরিবর্তন কেবল নিরাপদ Admin Backend করবে।
+      allow create, update, delete: if isAdmin();
+    }
+
+    // ---------- Branch Management ----------
+
+    match /branches/{branchId} {
+      allow read: if isAdmin() || isBranchUser(branchId);
+      allow create, update, delete: if isAdmin();
+
+      // ---------- Students ----------
+
+      match /students/{studentId} {
+        allow get, list: if canReadStudent(branchId, studentId);
+
+        allow create, update: if canManageBranch(branchId);
+        allow delete: if isAdmin();
+      }
+
+      // ---------- Teachers ----------
+
+      match /teachers/{teacherId} {
+        allow read: if isAdmin()
+          || (
+            isBranchUser(branchId)
+            && hasRole([
+              'headmaster',
+              'superintendent',
+              'teacher'
+            ])
+          );
+
+        allow create, update: if canManageBranch(branchId);
+        allow delete: if isAdmin();
+      }
+
+      // ---------- Attendance ----------
+
+      match /attendance/{recordId} {
+        allow read: if isAdmin()
+          || (
+            isBranchUser(branchId)
+            && hasRole([
+              'headmaster',
+              'superintendent',
+              'teacher'
+            ])
+          )
+          || (
+            resource.data.studentId != null
+            && isBranchUser(branchId)
+            && (
+              (
+                userRole() == 'guardian'
+                && guardianLinked(resource.data.studentId)
+              )
+              || (
+                userRole() == 'student'
+                && isStudentSelf(resource.data.studentId)
+              )
+            )
+          );
+
+        allow create: if canManageBranch(branchId)
+          || (
+            isBranchUser(branchId)
+            && userRole() == 'teacher'
+          );
+
+        allow update: if canManageBranch(branchId)
+          || (
+            isBranchUser(branchId)
+            && userRole() == 'teacher'
+          );
+
+        allow delete: if canManageBranch(branchId);
+      }
+
+      // ---------- Results ----------
+
+      match /results/{resultId} {
+        allow read: if isAdmin()
+          || (
+            isBranchUser(branchId)
+            && hasRole([
+              'headmaster',
+              'superintendent',
+              'teacher'
+            ])
+          )
+          || (
+            resource.data.studentId != null
+            && isBranchUser(branchId)
+            && (
+              (
+                userRole() == 'guardian'
+                && guardianLinked(resource.data.studentId)
+              )
+              || (
+                userRole() == 'student'
+                && isStudentSelf(resource.data.studentId)
+              )
+            )
+          );
+
+        allow create, update: if canManageBranch(branchId)
+          || (
+            isBranchUser(branchId)
+            && userRole() == 'teacher'
+          );
+
+        allow delete: if canManageBranch(branchId);
+      }
+
+      // ---------- Class Routine ----------
+
+      match /routines/{routineId} {
+        allow read: if isAdmin() || isBranchUser(branchId);
+
+        allow create, update: if canManageBranch(branchId)
+          || (
+            isBranchUser(branchId)
+            && userRole() == 'teacher'
+          );
+
+        allow delete: if canManageBranch(branchId);
+      }
+
+      // ---------- Fees ----------
+
+      match /fees/{feeId} {
+        allow read: if isAdmin()
+          || (
+            isBranchUser(branchId)
+            && hasRole([
+              'headmaster',
+              'superintendent'
+            ])
+          )
+          || (
+            resource.data.studentId != null
+            && isBranchUser(branchId)
+            && (
+              (
+                userRole() == 'guardian'
+                && guardianLinked(resource.data.studentId)
+              )
+              || (
+                userRole() == 'student'
+                && isStudentSelf(resource.data.studentId)
+              )
+            )
+          );
+
+        allow create, update: if canManageBranch(branchId);
+        allow delete: if canManageBranch(branchId);
+      }
+
+      // ---------- Notices ----------
+
+      match /notices/{noticeId} {
+        allow read: if isAdmin() || isBranchUser(branchId);
+
+        allow create, update, delete: if canManageBranch(branchId);
+      }
+    }
+
+    // ---------- Guardian ও Student সংযোগ ----------
+    // Guardian-এর একাধিক সন্তান থাকতে পারবে।
+    // এই সংযোগ কেবল Admin Backend তৈরি/পরিবর্তন করবে।
+
+    match /guardianStudents/{guardianUid}/students/{studentId} {
+      allow get, list: if isAdmin()
+        || (
+          signedIn()
+          && request.auth.uid == guardianUid
+        );
+
+      allow create, update, delete: if isAdmin();
+    }
+
+    // ---------- Admin কার্যক্রমের Audit Log ----------
+    // Log পড়তে পারবেন Admin; লেখা হবে শুধু নিরাপদ Backend থেকে।
+
+    match /adminAuditLogs/{logId} {
+      allow read: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // ---------- অন্য সব ডেটা বন্ধ ----------
+
     match /{document=**} {
       allow read, write: if false;
     }
