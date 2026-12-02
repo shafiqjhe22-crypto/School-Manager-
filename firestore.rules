@@ -4,258 +4,224 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // ---------- পরিচয় ও Role যাচাই ----------
-
+    // LOGIN CHECK
     function signedIn() {
       return request.auth != null;
     }
 
-    function userRole() {
-      return signedIn() ? request.auth.token.role : '';
-    }
-
+    // ADMIN CHECK
     function isAdmin() {
-      return signedIn() && userRole() == 'admin';
+      return signedIn()
+        && request.auth.token.role == 'admin';
     }
 
-    function hasRole(roles) {
-      return signedIn() && userRole() in roles;
-    }
-
-    function isBranchUser(branchId) {
+    // BRANCH CHECK
+    function inBranch(branchId) {
       return signedIn()
         && request.auth.token.branchId == branchId;
+    }
+
+    // ROLE CHECKS
+    function isHeadmaster() {
+      return signedIn()
+        && request.auth.token.role == 'headmaster';
+    }
+
+    function isSuperintendent() {
+      return signedIn()
+        && request.auth.token.role == 'superintendent';
+    }
+
+    function isTeacher() {
+      return signedIn()
+        && request.auth.token.role == 'teacher';
+    }
+
+    function isStudent() {
+      return signedIn()
+        && request.auth.token.role == 'student';
+    }
+
+    function isGuardian() {
+      return signedIn()
+        && request.auth.token.role == 'guardian';
     }
 
     function canManageBranch(branchId) {
       return isAdmin()
         || (
-          isBranchUser(branchId)
-          && hasRole(['headmaster', 'superintendent'])
+          inBranch(branchId)
+          && (isHeadmaster() || isSuperintendent())
         );
     }
 
-    function guardianLinked(studentId) {
+    function guardianHasStudent(studentId) {
       return signedIn()
         && exists(
-          /databases/$(database)/documents/
-          guardianStudents/$(request.auth.uid)/students/$(studentId)
+          /databases/$(database)/documents/guardianStudents/$(request.auth.uid)/students/$(studentId)
         );
     }
 
-    function isStudentSelf(studentId) {
+    function studentIsSelf(studentId) {
       return signedIn()
-        && exists(
-          /databases/$(database)/documents/
-          branches/$(request.auth.token.branchId)/students/$(studentId)
-        )
-        && get(
-          /databases/$(database)/documents/
-          branches/$(request.auth.token.branchId)/students/$(studentId)
-        ).data.userId == request.auth.uid;
+        && request.auth.token.studentId == studentId;
     }
 
-    function canReadStudent(branchId, studentId) {
-      return isAdmin()
-        || (
-          isBranchUser(branchId)
-          && hasRole([
-            'headmaster',
-            'superintendent',
-            'teacher'
-          ])
-        )
-        || (
-          isBranchUser(branchId)
-          && userRole() == 'student'
-          && isStudentSelf(studentId)
-        )
-        || (
-          isBranchUser(branchId)
-          && userRole() == 'guardian'
-          && guardianLinked(studentId)
-        );
-    }
-
-    // ---------- User Accounts ----------
-
+    // USER PROFILES
+    // Role ও Branch পরিবর্তন কেবল trusted backend করবে।
     match /users/{uid} {
       allow get: if isAdmin()
         || (signedIn() && request.auth.uid == uid);
 
       allow list: if isAdmin();
 
-      // Role ও Branch পরিবর্তন কেবল নিরাপদ Admin Backend করবে।
-      allow create, update, delete: if isAdmin();
+      allow create, update, delete: if false;
     }
 
-    // ---------- Branch Management ----------
-
+    // BRANCHES
     match /branches/{branchId} {
-      allow read: if isAdmin() || isBranchUser(branchId);
+      allow read: if isAdmin() || inBranch(branchId);
       allow create, update, delete: if isAdmin();
 
-      // ---------- Students ----------
-
+      // STUDENTS
       match /students/{studentId} {
-        allow get, list: if canReadStudent(branchId, studentId);
+        allow read: if isAdmin()
+          || (
+            inBranch(branchId)
+            && (
+              isHeadmaster()
+              || isSuperintendent()
+              || isTeacher()
+            )
+          )
+          || (
+            inBranch(branchId)
+            && isStudent()
+            && studentIsSelf(studentId)
+          )
+          || (
+            inBranch(branchId)
+            && isGuardian()
+            && guardianHasStudent(studentId)
+          );
 
         allow create, update: if canManageBranch(branchId);
         allow delete: if isAdmin();
       }
 
-      // ---------- Teachers ----------
-
+      // TEACHERS
       match /teachers/{teacherId} {
         allow read: if isAdmin()
           || (
-            isBranchUser(branchId)
-            && hasRole([
-              'headmaster',
-              'superintendent',
-              'teacher'
-            ])
+            inBranch(branchId)
+            && (
+              isHeadmaster()
+              || isSuperintendent()
+              || isTeacher()
+            )
           );
 
         allow create, update: if canManageBranch(branchId);
         allow delete: if isAdmin();
       }
 
-      // ---------- Attendance ----------
-
+      // ATTENDANCE
       match /attendance/{recordId} {
         allow read: if isAdmin()
           || (
-            isBranchUser(branchId)
-            && hasRole([
-              'headmaster',
-              'superintendent',
-              'teacher'
-            ])
+            inBranch(branchId)
+            && (
+              isHeadmaster()
+              || isSuperintendent()
+              || isTeacher()
+            )
           )
           || (
-            resource.data.studentId != null
-            && isBranchUser(branchId)
+            inBranch(branchId)
+            && resource.data.studentId is string
             && (
-              (
-                userRole() == 'guardian'
-                && guardianLinked(resource.data.studentId)
-              )
-              || (
-                userRole() == 'student'
-                && isStudentSelf(resource.data.studentId)
-              )
+              (isStudent()
+                && studentIsSelf(resource.data.studentId))
+              ||
+              (isGuardian()
+                && guardianHasStudent(resource.data.studentId))
             )
           );
 
-        allow create: if canManageBranch(branchId)
-          || (
-            isBranchUser(branchId)
-            && userRole() == 'teacher'
-          );
-
-        allow update: if canManageBranch(branchId)
-          || (
-            isBranchUser(branchId)
-            && userRole() == 'teacher'
-          );
+        allow create, update: if canManageBranch(branchId)
+          || (inBranch(branchId) && isTeacher());
 
         allow delete: if canManageBranch(branchId);
       }
 
-      // ---------- Results ----------
-
+      // RESULTS
       match /results/{resultId} {
         allow read: if isAdmin()
           || (
-            isBranchUser(branchId)
-            && hasRole([
-              'headmaster',
-              'superintendent',
-              'teacher'
-            ])
+            inBranch(branchId)
+            && (
+              isHeadmaster()
+              || isSuperintendent()
+              || isTeacher()
+            )
           )
           || (
-            resource.data.studentId != null
-            && isBranchUser(branchId)
+            inBranch(branchId)
+            && resource.data.studentId is string
             && (
-              (
-                userRole() == 'guardian'
-                && guardianLinked(resource.data.studentId)
-              )
-              || (
-                userRole() == 'student'
-                && isStudentSelf(resource.data.studentId)
-              )
+              (isStudent()
+                && studentIsSelf(resource.data.studentId))
+              ||
+              (isGuardian()
+                && guardianHasStudent(resource.data.studentId))
             )
           );
 
         allow create, update: if canManageBranch(branchId)
-          || (
-            isBranchUser(branchId)
-            && userRole() == 'teacher'
-          );
+          || (inBranch(branchId) && isTeacher());
 
         allow delete: if canManageBranch(branchId);
       }
 
-      // ---------- Class Routine ----------
-
+      // CLASS ROUTINES
       match /routines/{routineId} {
-        allow read: if isAdmin() || isBranchUser(branchId);
+        allow read: if isAdmin() || inBranch(branchId);
 
-        allow create, update: if canManageBranch(branchId)
-          || (
-            isBranchUser(branchId)
-            && userRole() == 'teacher'
-          );
-
-        allow delete: if canManageBranch(branchId);
+        allow create, update, delete: if canManageBranch(branchId);
       }
 
-      // ---------- Fees ----------
-
+      // FEES
       match /fees/{feeId} {
         allow read: if isAdmin()
           || (
-            isBranchUser(branchId)
-            && hasRole([
-              'headmaster',
-              'superintendent'
-            ])
+            inBranch(branchId)
+            && (isHeadmaster() || isSuperintendent())
           )
           || (
-            resource.data.studentId != null
-            && isBranchUser(branchId)
+            inBranch(branchId)
+            && resource.data.studentId is string
             && (
-              (
-                userRole() == 'guardian'
-                && guardianLinked(resource.data.studentId)
-              )
-              || (
-                userRole() == 'student'
-                && isStudentSelf(resource.data.studentId)
-              )
+              (isStudent()
+                && studentIsSelf(resource.data.studentId))
+              ||
+              (isGuardian()
+                && guardianHasStudent(resource.data.studentId))
             )
           );
 
-        allow create, update: if canManageBranch(branchId);
-        allow delete: if canManageBranch(branchId);
+        allow create, update, delete: if canManageBranch(branchId);
       }
 
-      // ---------- Notices ----------
-
+      // NOTICES
       match /notices/{noticeId} {
-        allow read: if isAdmin() || isBranchUser(branchId);
+        allow read: if isAdmin() || inBranch(branchId);
 
         allow create, update, delete: if canManageBranch(branchId);
       }
     }
 
-    // ---------- Guardian ও Student সংযোগ ----------
-    // Guardian-এর একাধিক সন্তান থাকতে পারবে।
-    // এই সংযোগ কেবল Admin Backend তৈরি/পরিবর্তন করবে।
-
+    // GUARDIAN - MULTIPLE CHILDREN
+    // Link records are managed only by trusted backend.
     match /guardianStudents/{guardianUid}/students/{studentId} {
       allow get, list: if isAdmin()
         || (
@@ -263,19 +229,17 @@ service cloud.firestore {
           && request.auth.uid == guardianUid
         );
 
-      allow create, update, delete: if isAdmin();
+      allow create, update, delete: if false;
     }
 
-    // ---------- Admin কার্যক্রমের Audit Log ----------
-    // Log পড়তে পারবেন Admin; লেখা হবে শুধু নিরাপদ Backend থেকে।
-
+    // ADMIN AUDIT LOG
+    // Backend only writes audit records.
     match /adminAuditLogs/{logId} {
       allow read: if isAdmin();
       allow create, update, delete: if false;
     }
 
-    // ---------- অন্য সব ডেটা বন্ধ ----------
-
+    // DENY EVERYTHING ELSE
     match /{document=**} {
       allow read, write: if false;
     }
