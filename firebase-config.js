@@ -1,8 +1,5 @@
-// JMP School Management System – Firebase Web App configuration
-// Firebase Console project: school-management-a7563
-// This Web App config is client-side configuration, not a service-account secret.
-// Never add Firebase Admin SDK private keys or service-account JSON to this file.
-export const firebaseConfig = {
+// For Firebase JS SDK v7.20.0 and later, measurementId is optional
+const firebaseConfig = {
   apiKey: "AIzaSyD2efIZhqb7F8VUunDWCZXJn0RIc2Ej5gs",
   authDomain: "school-management-a7563.firebaseapp.com",
   projectId: "school-management-a7563",
