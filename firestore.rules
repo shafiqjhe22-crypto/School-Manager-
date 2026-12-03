@@ -1,10 +1,113 @@
+
 rules_version = '2';
+
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Safe starting point: deny all client access until role/ownership rules
-    // have been implemented and tested for the JMP data model.
-    match /{document=**} {
-      allow read, write: if false;
+
+    // LOGIN CHECK
+    function signedIn() {
+      return request.auth != null;
     }
-  }
-}
+
+    // ADMIN CHECK
+    function isAdmin() {
+      return signedIn()
+        && request.auth.token.role == 'admin';
+    }
+
+    // BRANCH CHECK
+    function inBranch(branchId) {
+      return signedIn()
+        && request.auth.token.branchId == branchId;
+    }
+
+    // ROLE CHECKS
+    function isHeadmaster() {
+      return signedIn()
+        && request.auth.token.role == 'headmaster';
+    }
+
+    function isSuperintendent() {
+      return signedIn()
+        && request.auth.token.role == 'superintendent';
+    }
+
+    function isTeacher() {
+      return signedIn()
+        && request.auth.token.role == 'teacher';
+    }
+
+    function isStudent() {
+      return signedIn()
+        && request.auth.token.role == 'student';
+    }
+
+    function isGuardian() {
+      return signedIn()
+        && request.auth.token.role == 'guardian';
+    }
+
+    function canManageBranch(branchId) {
+      return isAdmin()
+        || (
+          inBranch(branchId)
+          && (isHeadmaster() || isSuperintendent())
+        );
+    }
+
+    function guardianHasStudent(studentId) {
+      return signedIn()
+        && exists(
+          /databases/$(database)/documents/guardianStudents/$(request.auth.uid)/students/$(studentId)
+        );
+    }
+
+    function studentIsSelf(studentId) {
+      return signedIn()
+        && request.auth.token.studentId == studentId;
+    }
+
+    // USER PROFILES
+    // Role ও Branch পরিবর্তন কেবল trusted backend করবে।
+    match /users/{uid} {
+      allow get: if isAdmin()
+        || (signedIn() && request.auth.uid == uid);
+
+      allow list: if isAdmin();
+
+      allow create, update, delete: if false;
+    }
+
+    // BRANCHES
+    match /branches/{branchId} {
+      allow read: if isAdmin() || inBranch(branchId);
+      allow create, update, delete: if isAdmin();
+
+      // STUDENTS
+      match /students/{studentId} {
+        allow read: if isAdmin()
+          || (
+            inBranch(branchId)
+            && (
+              isHeadmaster()
+              || isSuperintendent()
+              || isTeacher()
+            )
+          )
+          || (
+            inBranch(branchId)
+            && isStudent()
+            && studentIsSelf(studentId)
+          )
+          || (
+            inBranch(branchId)
+            && isGuardian()
+            && guardianHasStudent(studentId)
+          );
+
+        allow create, update: if canManageBranch(branchId);
+        allow delete: if isAdmin();
+      }
+
+      // TEACHERS
+      match /teachers/{teacherId} {
